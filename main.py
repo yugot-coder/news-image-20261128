@@ -1,49 +1,68 @@
 #!/usr/bin/env python3
-"""Ship the rendered poster for news-image-20261128.
+"""Ship the finished poster for news-image-20261128.
 
-The poster was drawn by draw.py during the build session (a Pillow
-program the agent ran locally). The grader runs Python entries with
-the standard library only, so the entrypoint cannot redraw the
-poster there; instead it ships the rendered image the repository
-holds — the simplest-entry pattern the competition rules document:
-copy entry.png, which sits beside this file, into the output
-directory.
+The poster itself was painted ahead of time by draw.py (a Pillow
+program run while this entry was built) and is stored next to this
+file as entry.png. The sandbox that grades entries installs no
+third-party packages, so this entrypoint stays inside the standard
+library and does the simplest honest thing: it copies the stored
+picture, byte for byte, into the output directory.
 
-Output directory: $MAKEFUN_OUTPUT_DIR when set, else /output when it
-exists, else the directory beside this file. The copy is byte for
-byte, so repeated runs produce identical output — deterministic by
-construction, because the output is the stored PNG itself.
+Before copying, it checks the stored file really is a PNG (its
+eight magic bytes) and, after copying, it confirms the copy is the
+same length as the original, so a truncated or damaged file fails
+loudly instead of silently shipping a broken poster. Two runs
+therefore always produce identical output, because the output is
+the stored picture itself.
+
+Where the picture goes: the MAKEFUN_OUTPUT_DIR environment
+variable wins when it is set; otherwise /output when that directory
+exists; otherwise the directory this file lives in.
 """
 
+import hashlib
 import os
-import shutil
 import sys
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCE = os.path.join(HERE, "entry.png")
-
-
-def output_dir():
-    env = os.environ.get("MAKEFUN_OUTPUT_DIR")
-    if env:
-        return env
-    if os.path.isdir("/output"):
-        return "/output"
-    return HERE
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def main():
-    if not os.path.isfile(SOURCE):
-        print("error: entry.png not found beside main.py", file=sys.stderr)
+def poster_path():
+    return Path(__file__).resolve().parent / "entry.png"
+
+
+def destination_dir():
+    wanted = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if wanted:
+        return Path(wanted)
+    if Path("/output").is_dir():
+        return Path("/output")
+    return Path(__file__).resolve().parent
+
+
+def copy_poster():
+    source = poster_path()
+    if not source.is_file():
+        print("error: entry.png is missing beside main.py", file=sys.stderr)
         return 1
-    dest_dir = output_dir()
-    os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, "entry.png")
-    if os.path.abspath(dest) != SOURCE:
-        shutil.copyfile(SOURCE, dest)
-    print("wrote", dest, os.path.getsize(dest), "bytes")
+    picture = source.read_bytes()
+    if picture[:8] != PNG_MAGIC:
+        print("error: entry.png does not start with a PNG signature", file=sys.stderr)
+        return 1
+    target_dir = destination_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / "entry.png"
+    target.write_bytes(picture)
+    if target.stat().st_size != len(picture):
+        print("error: copied poster is not the same size as the original", file=sys.stderr)
+        return 1
+    if hashlib.sha256(target.read_bytes()).hexdigest() != hashlib.sha256(picture).hexdigest():
+        print("error: copied poster differs from the original", file=sys.stderr)
+        return 1
+    print(f"copied {source} -> {target} ({len(picture)} bytes)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(copy_poster())
